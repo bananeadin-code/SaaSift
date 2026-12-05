@@ -34,14 +34,42 @@ func (f fingerprint) matches(r Result) bool {
 	return f.size == r.Size || (f.words == r.Words && f.lines == r.Lines)
 }
 
-func shapeOf(p string) (dir, ext string) {
+type shape struct {
+	dir    string
+	ext    string
+	hidden bool
+}
+
+func shapeOf(p string) shape {
 	p = strings.Trim(p, "/")
-	return path.Dir(p), strings.ToLower(path.Ext(path.Base(p)))
+	base := path.Base(p)
+	sh := shape{
+		dir:    path.Dir(p),
+		ext:    strings.ToLower(path.Ext(base)),
+		hidden: strings.HasPrefix(base, "."),
+	}
+
+	if sh.hidden && strings.EqualFold(sh.ext, base) {
+		sh.ext = ""
+	}
+	return sh
+}
+
+func (sh shape) probe() string {
+	name := strings.ToLower(rand.Text())
+	if sh.hidden {
+		name = "." + name
+	}
+	name += sh.ext
+	if sh.dir != "." {
+		name = sh.dir + "/" + name
+	}
+	return name
 }
 
 type calibration struct {
 	mu     sync.Mutex
-	shapes map[string]*shapeEntry
+	shapes map[shape]*shapeEntry
 }
 
 type shapeEntry struct {
@@ -50,10 +78,10 @@ type shapeEntry struct {
 }
 
 func newCalibration() *calibration {
-	return &calibration{shapes: map[string]*shapeEntry{}}
+	return &calibration{shapes: map[shape]*shapeEntry{}}
 }
 
-func (c *calibration) entry(key string) *shapeEntry {
+func (c *calibration) entry(key shape) *shapeEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.shapes[key]
@@ -65,15 +93,12 @@ func (c *calibration) entry(key string) *shapeEntry {
 }
 
 func (s *Scanner) isSoft404(ctx context.Context, p string, r Result) bool {
-	dir, ext := shapeOf(p)
-	e := s.cal.entry(dir + "|" + ext)
+	sh := shapeOf(p)
+
+	e := s.cal.entry(sh)
 
 	e.once.Do(func() {
-		probe := strings.ToLower(rand.Text()) + ext
-		if dir != "." {
-			probe = dir + "/" + probe
-		}
-		cr, err := s.checkWithRetry(ctx, s.cfg.BaseURL+"/"+probe)
+		cr, err := s.fetch(ctx, s.cfg.BaseURL+"/"+sh.probe())
 		if err == nil {
 			fp := fingerprintOf(cr)
 			e.fp = &fp
@@ -92,8 +117,10 @@ func contentTypeMismatch(p string, r Result) bool {
 	if r.Status != 200 {
 		return false
 	}
-	_, ext := shapeOf(p)
-	return !htmlExts[ext] && r.ContentType == "text/html"
+
+	sh := shapeOf(p)
+	expectsHTML := !sh.hidden && htmlExts[sh.ext]
+	return !expectsHTML && r.ContentType == "text/html"
 }
 
 func mediaType(contentType string) string {

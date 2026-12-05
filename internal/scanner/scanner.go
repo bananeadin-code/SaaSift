@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,20 +35,32 @@ type Result struct {
 	Location    string
 	Filtered    string
 	Err         error
+	retryAfter  string
 }
 
 const maxBodySize = 512 * 1024
 
 type Scanner struct {
-	cfg     Config
-	client  *http.Client
-	limiter <-chan time.Time
-	cal     *calibration
+	cfg       Config
+	client    *http.Client
+	limiter   <-chan time.Time
+	cal       *calibration
+	thr       *throttle
+	throttled atomic.Int64
 }
 
 func New(cfg Config, client *http.Client) *Scanner {
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	return &Scanner{cfg: cfg, client: client, cal: newCalibration()}
+	return &Scanner{
+		cfg:    cfg,
+		client: client,
+		cal:    newCalibration(),
+		thr:    newThrottle(100 * time.Millisecond),
+	}
+}
+
+func (s *Scanner) Throttled() int64 {
+	return s.throttled.Load()
 }
 
 func (s *Scanner) Run(ctx context.Context, wordlist io.Reader) <-chan Result {
@@ -103,7 +116,7 @@ func (s *Scanner) Run(ctx context.Context, wordlist io.Reader) <-chan Result {
 func (s *Scanner) worker(ctx context.Context, paths <-chan string, results chan<- Result, wg *sync.WaitGroup) {
 	defer wg.Done()
 	for path := range paths {
-		r, err := s.checkWithRetry(ctx, s.cfg.BaseURL+"/"+path)
+		r, err := s.fetch(ctx, s.cfg.BaseURL+"/"+path)
 		r.Path = path
 		r.Err = err
 		if err == nil {
@@ -123,7 +136,29 @@ func (s *Scanner) classify(ctx context.Context, path string, r Result) string {
 	return ""
 }
 
+func (s *Scanner) fetch(ctx context.Context, fullURL string) (Result, error) {
+	for hits := 0; ; hits++ {
+		r, err := s.checkWithRetry(ctx, fullURL)
+		if err != nil {
+			return r, err
+		}
+		if r.Status != http.StatusTooManyRequests {
+			s.thr.ok()
+			return r, nil
+		}
+
+		s.throttled.Add(1)
+		if hits >= maxThrottleRetries {
+			return r, nil
+		}
+		s.thr.hit(parseRetryAfter(r.retryAfter))
+	}
+}
+
 func (s *Scanner) waitTurn(ctx context.Context) error {
+	if err := s.thr.wait(ctx); err != nil {
+		return err
+	}
 	if s.limiter == nil {
 		return nil
 	}
@@ -194,6 +229,7 @@ func (s *Scanner) checkURL(ctx context.Context, fullURL string) (Result, error) 
 		Lines:       countLines(body),
 		ContentType: mediaType(resp.Header.Get("Content-Type")),
 		Location:    resp.Header.Get("Location"),
+		retryAfter:  resp.Header.Get("Retry-After"),
 	}, nil
 }
 
@@ -205,15 +241,27 @@ func parseLine(line string) (path string, ok bool) {
 	return strings.TrimLeft(line, "/"), true
 }
 
-func CountPaths(data []byte) int {
-	n := 0
+func ParsePaths(data []byte) []string {
+	var paths []string
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
-		if _, ok := parseLine(sc.Text()); ok {
-			n++
+		if p, ok := parseLine(sc.Text()); ok {
+			paths = append(paths, p)
 		}
 	}
-	return n
+	return Unique(paths)
+}
+
+func Unique(items []string) []string {
+	seen := make(map[string]bool, len(items))
+	out := items[:0] // reutiliza el mismo espacio de memoria
+	for _, it := range items {
+		if !seen[it] {
+			seen[it] = true
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func countLines(body []byte) int {

@@ -13,6 +13,7 @@ type Stats struct {
 	Found     int
 	Filtered  int
 	Errors    int
+	Throttled int64
 	Start     time.Time
 }
 
@@ -29,8 +30,12 @@ func (s Stats) Rate() float64 {
 }
 
 func (s Stats) Summary() string {
-	return fmt.Sprintf("Done: %d requests | %d found | %d filtered | %d errors | %s (%.1f req/s)",
-		s.Processed, s.Found, s.Filtered, s.Errors,
+	sum := fmt.Sprintf("Done: %d requests | %d found | %d filtered | %d errors",
+		s.Processed, s.Found, s.Filtered, s.Errors)
+	if s.Throttled > 0 {
+		sum += fmt.Sprintf(" | %d throttled (429)", s.Throttled)
+	}
+	return sum + fmt.Sprintf(" | %s (%.1f req/s)",
 		s.Elapsed().Round(100*time.Millisecond), s.Rate())
 }
 

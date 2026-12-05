@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -11,8 +10,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/bananeadin-code/saasift/internal/discovery"
 	"github.com/bananeadin-code/saasift/internal/filter"
 	"github.com/bananeadin-code/saasift/internal/httpclient"
 	"github.com/bananeadin-code/saasift/internal/output"
@@ -48,6 +49,7 @@ func main() {
 	flag.Var(filterWords, "fw", "Hide these word counts, comma-separated")
 	outFile := flag.String("o", "", "Save results to a file: .json or .csv")
 	noColor := flag.Bool("no-color", false, "Disable colored output")
+	discover := flag.Bool("discover", true, "Add paths from robots.txt and sitemap.xml (disable with -discover=false)")
 	flag.Parse()
 
 	if *target == "" {
@@ -79,6 +81,9 @@ func main() {
 		fail(err)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
 	var data []byte
 	switch *wordlist {
 	case "":
@@ -90,6 +95,20 @@ func main() {
 	}
 	if err != nil {
 		fail("could not read wordlist:", err)
+	}
+
+	paths := scanner.ParsePaths(data)
+
+	if *discover {
+		found, err := discovery.Discover(ctx, client, *target, *userAgent)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Warning: discovery failed:", err)
+		}
+		fmt.Fprintf(os.Stderr, "Discovered %d paths in robots.txt, %d directories in sitemaps (from %d URLs)\n",
+			len(found.Robots), len(found.SitemapDirs), found.SitemapURLs)
+
+		all := append(found.Robots, found.SitemapDirs...)
+		paths = scanner.Unique(append(all, paths...))
 	}
 
 	colors := !*noColor && os.Getenv("NO_COLOR") == "" && output.IsTerminal(os.Stdout)
@@ -117,9 +136,6 @@ func main() {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
 	s := scanner.New(scanner.Config{
 		BaseURL:   *target,
 		Threads:   *threads,
@@ -136,10 +152,10 @@ func main() {
 		Words: filterWords,
 	}
 
-	stats := output.Stats{Total: scanner.CountPaths(data), Start: time.Now()}
+	stats := output.Stats{Total: len(paths), Start: time.Now()}
 	progress := output.NewProgress(os.Stderr, output.IsTerminal(os.Stderr))
 
-	for r := range s.Run(ctx, bytes.NewReader(data)) {
+	for r := range s.Run(ctx, strings.NewReader(strings.Join(paths, "\n"))) {
 		if r.Err != nil && errors.Is(r.Err, context.Canceled) {
 			continue
 		}
@@ -169,7 +185,9 @@ func main() {
 		progress.Draw(stats, false)
 	}
 
+	stats.Throttled = s.Throttled()
 	progress.Clear()
+
 	if err := reporters.Close(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error saving results:", err)
 	}

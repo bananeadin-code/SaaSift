@@ -129,27 +129,86 @@ func TestCalibration_Disabled(t *testing.T) {
 
 func TestShapeOf(t *testing.T) {
 	tests := []struct {
-		path    string
-		wantDir string
-		wantExt string
+		path string
+		want shape
 	}{
-		{"admin", ".", ""},
-		{"/admin/", ".", ""},
-		{".env", ".", ".env"},
-		{"config.JSON", ".", ".json"},
-		{".git/HEAD", ".git", ""},
-		{"Dockerfile", ".", ""},
-		{"static/js/main.js.map", "static/js", ".map"},
-		{"api/v1", "api", ""},
+		{"admin", shape{dir: ".", ext: ""}},
+		{"/admin/", shape{dir: ".", ext: ""}},
+		{"config.JSON", shape{dir: ".", ext: ".json"}},
+		{".git/HEAD", shape{dir: ".git", ext: ""}},
+		{"Dockerfile", shape{dir: ".", ext: ""}},
+		{"static/js/main.js.map", shape{dir: "static/js", ext: ".map"}},
+		{"api/v1", shape{dir: "api", ext: ""}},
+		{".env", shape{dir: ".", ext: "", hidden: true}},
+		{".env.production", shape{dir: ".", ext: ".production", hidden: true}},
+		{".aws/credentials", shape{dir: ".aws", ext: ""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
-			dir, ext := shapeOf(tt.path)
-			if dir != tt.wantDir || ext != tt.wantExt {
-				t.Errorf("shapeOf(%q) = (%q, %q), esperaba (%q, %q)",
-					tt.path, dir, ext, tt.wantDir, tt.wantExt)
+			if got := shapeOf(tt.path); got != tt.want {
+				t.Errorf("shapeOf(%q) = %+v, esperaba %+v", tt.path, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestShapeProbe(t *testing.T) {
+	tests := []struct {
+		path   string
+		prefix string
+		suffix string
+	}{
+		{".env", ".", ""},
+		{".env.production", ".", ".production"},
+		{"config.json", "", ".json"},
+		{".aws/credentials", ".aws/", ""},
+	}
+	for _, tt := range tests {
+		probe := shapeOf(tt.path).probe()
+		if !strings.HasPrefix(probe, tt.prefix) || !strings.HasSuffix(probe, tt.suffix) {
+			t.Errorf("probe de %q = %q: esperaba empezar con %q y terminar con %q",
+				tt.path, probe, tt.prefix, tt.suffix)
+		}
+		if got := shapeOf(probe); got != shapeOf(tt.path) {
+			t.Errorf("la sonda %q tiene otra forma (%+v) que %q (%+v)", probe, got, tt.path, shapeOf(tt.path))
+		}
+	}
+}
+
+// TestCalibration_HiddenFiles imita un servidor (nginx, WAF) que bloquea
+// con 403 CUALQUIER archivo o carpeta oculta, exista o no.
+func TestCalibration_HiddenFiles(t *testing.T) {
+	const forbidden = "<html><body><h1>403 Forbidden</h1><hr>nginx</body></html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/.well-known/security.txt":
+			w.Header().Set("Content-Type", "text/plain")
+			fmt.Fprint(w, "Contact: mailto:security@example.com\n")
+		case strings.Contains(r.URL.Path, "/."): // regla típica: deny all a /.algo
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, forbidden)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	s := newTestScanner(srv.URL, 0)
+	s.cfg.Calibrate = true
+	got := scanAll(t, s, ".env\n.env.production\n.htpasswd\n.aws/credentials\n.well-known/security.txt\n")
+
+	want := map[string]string{
+		".env":                     "calibration",
+		".env.production":          "calibration",
+		".htpasswd":                "calibration",
+		".aws/credentials":         "calibration",
+		".well-known/security.txt": "", // real
+	}
+	for p, reason := range want {
+		if r := got[p]; r.Filtered != reason {
+			t.Errorf("%s: Filtered = %q, esperaba %q (status %d)", p, r.Filtered, reason, r.Status)
+		}
 	}
 }
 

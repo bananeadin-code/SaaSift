@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	reset  = "\033[om"
+	reset  = "\033[0m"
 	dim    = "\033[2m"
 	red    = "\033[31m"
 	green  = "\033[32m"

@@ -132,4 +132,12 @@ func TestStatsSummary(t *testing.T) {
 	if !strings.Contains(got, "209 requests | 4 found | 205 filtered | 0 errors") {
 		t.Errorf("resumen inesperado: %q", got)
 	}
+	if strings.Contains(got, "throttled") {
+		t.Errorf("sin 429 no debería mencionar throttled: %q", got)
+	}
+
+	s.Throttled = 3
+	if got := s.Summary(); !strings.Contains(got, "3 throttled (429)") {
+		t.Errorf("resumen con 429 inesperado: %q", got)
+	}
 }

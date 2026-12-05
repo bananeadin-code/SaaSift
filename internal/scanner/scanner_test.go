@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -187,9 +188,11 @@ func TestParseLine(t *testing.T) {
 	}
 }
 
-func TestCountPaths(t *testing.T) {
-	data := []byte("# cabecera\nadmin\n\n/login\n  # otro\n.env\n")
-	if got := CountPaths(data); got != 3 {
-		t.Errorf("CountPaths = %d, esperaba 3", got)
+func TestParsePaths(t *testing.T) {
+	data := []byte("# cabecera\nadmin\n\n/login\n  # otro\n.env\nadmin\n/admin/\n")
+	got := ParsePaths(data)
+	want := []string{"admin", "login", ".env", "admin/"}
+	if !slices.Equal(got, want) {
+		t.Errorf("ParsePaths = %v, esperaba %v", got, want)
 	}
 }
