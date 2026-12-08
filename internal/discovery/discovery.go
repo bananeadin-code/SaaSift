@@ -89,7 +89,9 @@ func Discover(ctx context.Context, client *http.Client, baseURL, userAgent strin
 	}
 
 	seen := map[string]bool{}
+	pages := map[string]bool{}
 	dirSeen := map[string]bool{}
+	var candidates []string
 	for i := 0; i < len(sitemapQueue) && len(seen) < maxSitemaps; i++ {
 		sm := sitemapQueue[i]
 		if seen[sm] {
@@ -113,13 +115,21 @@ func Discover(ctx context.Context, client *http.Client, baseURL, userAgent strin
 			if !ok {
 				continue
 			}
+			pages[p] = true
 			for _, d := range parentDirs(p) {
-				if !dirSeen[d] && len(res.SitemapDirs) < MaxDirs {
+				if !dirSeen[d] {
 					dirSeen[d] = true
-					res.SitemapDirs = append(res.SitemapDirs, d)
+					candidates = append(candidates, d)
 				}
 			}
 		}
+
+		for _, d := range candidates {
+			if !pages[d] && len(res.SitemapDirs) < MaxDirs {
+				res.SitemapDirs = append(res.SitemapDirs, d)
+			}
+		}
+
 	}
 	return res, nil
 }

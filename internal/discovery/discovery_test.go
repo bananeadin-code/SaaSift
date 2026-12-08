@@ -137,3 +137,28 @@ func TestParentDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscover_DirsThatArePages(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sitemap.xml" {
+			fmt.Fprintf(w, `<urlset>
+			<url><loc>%[1]s/soluciones/gimnasios</loc></url>
+			<url><loc>%[1]s/soluciones/gimnasios/precios</loc></url>
+			<url><loc>%[1]s/soluciones/inmobiliarias/faq</loc></url>
+			</urlset>`, srv.URL)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	res, err := Discover(context.Background(), srv.Client(), srv.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"soluciones", "soluciones/inmobiliarias"}
+	if !slices.Equal(res.SitemapDirs, want) {
+		t.Errorf("SitemapDirs = %v, esperaba %v", res.SitemapDirs, want)
+	}
+}
