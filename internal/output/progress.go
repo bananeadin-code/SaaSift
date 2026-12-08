@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/bananeadin-code/saasift/internal/findings"
 )
 
 type Stats struct {
@@ -15,6 +17,7 @@ type Stats struct {
 	Errors    int
 	Throttled int64
 	Start     time.Time
+	BySeverity [findings.Critical + 1]int
 }
 
 func (s Stats) Elapsed() time.Duration {
@@ -31,12 +34,24 @@ func (s Stats) Rate() float64 {
 
 func (s Stats) Summary() string {
 	sum := fmt.Sprintf("Done: %d requests | %d found | %d filtered | %d errors",
-		s.Processed, s.Found, s.Filtered, s.Errors)
+			   s.Processed, s.Found, s.Filtered, s.Errors)
 	if s.Throttled > 0 {
 		sum += fmt.Sprintf(" | %d throttled (429)", s.Throttled)
 	}
-	return sum + fmt.Sprintf(" | %s (%.1f req/s)",
-		s.Elapsed().Round(100*time.Millisecond), s.Rate())
+	sum += fmt.Sprintf(" | %s (%.1f req/s)",
+			   s.Elapsed().Round(100*time.Millisecond), s.Rate())
+
+
+	var parts []string
+	for sev := findings.Critical; sev > findings.Info; sev-- {
+		if n := s.BySeverity[sev]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, sev))
+		}
+	}
+	if len(parts) > 0 {
+		sum += "\nFindings: " + strings.Join(parts, ", ")
+	}
+	return sum
 }
 
 type Progress struct {

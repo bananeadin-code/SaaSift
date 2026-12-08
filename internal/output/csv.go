@@ -4,17 +4,20 @@ import (
 	"encoding/csv"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/bananeadin-code/saasift/internal/scanner"
 )
+
 
 type CSV struct {
 	w *csv.Writer
 }
 
+
 func NewCSV(w io.Writer) (*CSV, error) {
 	c := &CSV{w: csv.NewWriter(w)}
-	header := []string{"path", "status", "size", "words", "lines", "content_type", "location", "filtered"}
+	header := []string{"path", "status", "size", "words", "lines", "content_type", "location", "filtered", "severity", "waf", "secrets"}
 	if err := c.w.Write(header); err != nil {
 		return nil, err
 	}
@@ -22,15 +25,23 @@ func NewCSV(w io.Writer) (*CSV, error) {
 }
 
 func (c *CSV) Report(r scanner.Result) error {
+
+	found := make([]string, len(r.Secrets))
+	for i, m := range r.Secrets {
+		found[i] = m.ID + "=" + m.Value
+	}
 	return c.w.Write([]string{
 		"/" + r.Path,
 		strconv.Itoa(r.Status),
-		strconv.Itoa(r.Size),
-		strconv.Itoa(r.Words),
-		strconv.Itoa(r.Lines),
-		r.ContentType,
-		r.Location,
-		r.Filtered,
+			 strconv.Itoa(r.Size),
+			 strconv.Itoa(r.Words),
+			 strconv.Itoa(r.Lines),
+			 r.ContentType,
+			 r.Location,
+			 r.Filtered,
+			 r.Severity.String(),
+			 r.WAF,
+			 strings.Join(found, "; "),
 	})
 }
 

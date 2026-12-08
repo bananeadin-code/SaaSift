@@ -5,7 +5,9 @@ import (
 	"io"
 	"time"
 
+	"github.com/bananeadin-code/saasift/internal/findings"
 	"github.com/bananeadin-code/saasift/internal/scanner"
+	"github.com/bananeadin-code/saasift/internal/secrets"
 )
 
 type jsonResult struct {
@@ -18,6 +20,10 @@ type jsonResult struct {
 	ContentType string `json:"content_type,omitempty"`
 	Location    string `json:"location,omitempty"`
 	Filtered    string `json:"filtered,omitempty"`
+
+	Severity findings.Severity `json:"severity"`
+	WAF      string            `json:"waf,omitempty"`
+	Secrets  []secrets.Match   `json:"secrets,omitempty"`
 }
 
 type jsonReport struct {
@@ -27,10 +33,12 @@ type jsonReport struct {
 	Results []jsonResult `json:"results"`
 }
 
+
 type JSON struct {
 	w      io.Writer
 	report jsonReport
 }
+
 
 func NewJSON(w io.Writer, target string) *JSON {
 	return &JSON{
@@ -55,12 +63,15 @@ func (j *JSON) Report(r scanner.Result) error {
 		ContentType: r.ContentType,
 		Location:    r.Location,
 		Filtered:    r.Filtered,
+		Severity:    r.Severity,
+		WAF:         r.WAF,
+		Secrets:     r.Secrets,
 	})
 	return nil
 }
 
 func (j *JSON) Close() error {
 	enc := json.NewEncoder(j.w)
-	enc.SetIndent("", " ")
+	enc.SetIndent("", "  ")
 	return enc.Encode(j.report)
 }

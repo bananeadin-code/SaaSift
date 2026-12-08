@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bananeadin-code/saasift/internal/findings"
 	"github.com/bananeadin-code/saasift/internal/scanner"
+	"github.com/bananeadin-code/saasift/internal/secrets"
 )
 
 var sample = scanner.Result{
@@ -139,5 +141,51 @@ func TestStatsSummary(t *testing.T) {
 	s.Throttled = 3
 	if got := s.Summary(); !strings.Contains(got, "3 throttled (429)") {
 		t.Errorf("resumen con 429 inesperado: %q", got)
+	}
+}
+
+var critical = scanner.Result{
+	Path: ".env", Status: 200, Size: 80, Words: 2, Lines: 2, ContentType: "text/plain",
+	Severity: findings.Critical,
+	Secrets: []secrets.Match{{ID: "database-url", Title: "Database URL with password",
+		Severity: findings.Critical, Value: "post************/app"}},
+}
+
+func TestConsole_SeverityAndSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	NewConsole(&buf, false).Report(critical)
+	got := buf.String()
+	for _, want := range []string{"/.env", "CRITICAL", "└─ [critical] Database URL with password: post************/app"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("la salida no contiene %q:\n%s", want, got)
+		}
+	}
+	// Un hallazgo info no muestra etiqueta de severidad.
+	buf.Reset()
+	NewConsole(&buf, false).Report(sample)
+	if strings.Contains(buf.String(), "INFO") {
+		t.Errorf("info no debería mostrarse: %q", buf.String())
+	}
+}
+
+func TestJSON_SeverityAndSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSON(&buf, "https://example.com")
+	j.Report(critical)
+	j.Close()
+	for _, want := range []string{`"severity": "critical"`, `"id": "database-url"`, `"value": "post************/app"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("el JSON no contiene %s:\n%s", want, buf.String())
+		}
+	}
+}
+
+func TestStatsSummary_Severities(t *testing.T) {
+	s := Stats{Start: time.Now()}
+	s.BySeverity[findings.Critical] = 1
+	s.BySeverity[findings.Medium] = 2
+	got := s.Summary()
+	if !strings.Contains(got, "Findings: 1 critical, 2 medium") {
+		t.Errorf("resumen inesperado:\n%s", got)
 	}
 }

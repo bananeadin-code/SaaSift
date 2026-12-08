@@ -11,7 +11,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bananeadin-code/saasift/internal/findings"
+	"github.com/bananeadin-code/saasift/internal/secrets"
 )
+
 
 const DefaultUserAgent = "SaaSift/0.1 (+https://github.com/bananeadin-code/saasift)"
 
@@ -35,7 +39,11 @@ type Result struct {
 	Location    string
 	Filtered    string
 	Err         error
+	Severity findings.Severity
+	WAF string
+	Secrets []secrets.Match
 	retryAfter  string
+	body []byte
 }
 
 const maxBodySize = 512 * 1024
@@ -121,7 +129,11 @@ func (s *Scanner) worker(ctx context.Context, paths <-chan string, results chan<
 		r.Err = err
 		if err == nil {
 			r.Filtered = s.classify(ctx, path, r)
+			if r.Filtered == "" {
+				s.analyze(&r)
+			}
 		}
+		r.body = nil
 		results <- r
 	}
 }
@@ -152,6 +164,14 @@ func (s *Scanner) fetch(ctx context.Context, fullURL string) (Result, error) {
 			return r, nil
 		}
 		s.thr.hit(parseRetryAfter(r.retryAfter))
+	}
+}
+
+func (s *Scanner) analyze(r *Result) {
+	r.Severity = findings.PathSeverity(r.Path, r.Status)
+	r.Secrets = secrets.Scan(r.body)
+	for _, m := range r.Secrets {
+		r.Severity = max(r.Severity, m.Severity)
 	}
 }
 
@@ -229,7 +249,9 @@ func (s *Scanner) checkURL(ctx context.Context, fullURL string) (Result, error) 
 		Lines:       countLines(body),
 		ContentType: mediaType(resp.Header.Get("Content-Type")),
 		Location:    resp.Header.Get("Location"),
+		WAF:         detectWAF(resp.StatusCode, resp.Header, body),
 		retryAfter:  resp.Header.Get("Retry-After"),
+		body:        body,
 	}, nil
 }
 

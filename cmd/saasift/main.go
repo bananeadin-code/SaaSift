@@ -174,6 +174,7 @@ func main() {
 		default:
 			if r.Filtered == "" {
 				stats.Found++
+				stats.BySeverity[r.Severity]++
 			} else {
 				stats.Filtered++
 			}
