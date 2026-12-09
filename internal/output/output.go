@@ -3,6 +3,7 @@ package output
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/bananeadin-code/saasift/internal/scanner"
 )
@@ -32,6 +33,13 @@ func (m Multi) Close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func displayPath(r scanner.Result) string {
+	if strings.Contains(r.Path, "://") {
+		return r.Path
+	}
+	return "/" + r.Path
 }
 
 func IsTerminal(f *os.File) bool {

@@ -9,11 +9,9 @@ import (
 	"github.com/bananeadin-code/saasift/internal/scanner"
 )
 
-
 type CSV struct {
 	w *csv.Writer
 }
-
 
 func NewCSV(w io.Writer) (*CSV, error) {
 	c := &CSV{w: csv.NewWriter(w)}
@@ -31,19 +29,19 @@ func (c *CSV) Report(r scanner.Result) error {
 		found[i] = m.ID + "=" + m.Value
 	}
 	return c.w.Write([]string{
-		"/" + r.Path,
+		displayPath(r),
 		strconv.Itoa(r.Status),
-			 strconv.Itoa(r.Size),
-			 strconv.Itoa(r.Words),
-			 strconv.Itoa(r.Lines),
-			 r.ContentType,
-			 r.Location,
-			 r.Filtered,
-			 r.Severity.String(),
-			 r.WAF,
-			 strings.Join(found, "; "),
-			 r.Source,
-			 strings.Join(r.Details, " | "),
+		strconv.Itoa(r.Size),
+		strconv.Itoa(r.Words),
+		strconv.Itoa(r.Lines),
+		r.ContentType,
+		r.Location,
+		r.Filtered,
+		r.Severity.String(),
+		r.WAF,
+		strings.Join(found, "; "),
+		r.Source,
+		strings.Join(r.Details, " | "),
 	})
 }
 

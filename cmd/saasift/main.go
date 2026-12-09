@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bananeadin-code/saasift/internal/cloud"
 	"github.com/bananeadin-code/saasift/internal/discovery"
 	"github.com/bananeadin-code/saasift/internal/filter"
 	"github.com/bananeadin-code/saasift/internal/httpclient"
@@ -51,6 +52,9 @@ func main() {
 	noColor := flag.Bool("no-color", false, "Disable colored output")
 	discover := flag.Bool("discover", true, "Add paths from robots.txt and sitemap.xml (disable with -discover=false)")
 	analyzeJS := flag.Bool("js", true, "Analyze the frontend JavaScript: source maps, endpoints, secrets (disable with -js=false)")
+	cloudCheck := flag.Bool("cloud", false, "Check cloud storage referenced by the app (S3, GCS, Firebase): ONLY for assets you are authorized to test")
+	var buckets stringList
+	flag.Var(&buckets, "bucket", "Also check this bucket: name, s3://name or gs://name (repeatable)")
 	flag.Parse()
 
 	if *target == "" {
@@ -119,6 +123,17 @@ func main() {
 		paths = scanner.Unique(append(jsReport.Paths, paths...))
 	}
 
+	var cloudResults []scanner.Result
+	if *cloudCheck || len(buckets) > 0 {
+		var hosts []string
+		if *cloudCheck {
+			hosts = jsReport.Hosts
+		}
+		assets := cloud.Collect(hosts, buckets)
+		cloudResults = cloud.NewChecker(client, *userAgent).CheckAll(ctx, assets)
+		fmt.Fprintf(os.Stderr, "Checked %d cloud storage assets\n", len(assets))
+	}
+
 	colors := !*noColor && os.Getenv("NO_COLOR") == "" && output.IsTerminal(os.Stdout)
 	reporters := output.Multi{output.NewConsole(os.Stdout, colors)}
 
@@ -163,7 +178,7 @@ func main() {
 	stats := output.Stats{Total: len(paths), Start: time.Now()}
 	progress := output.NewProgress(os.Stderr, output.IsTerminal(os.Stderr))
 
-	for _, r := range jsReport.Results {
+	for _, r := range append(jsReport.Results, cloudResults...) {
 		stats.Found++
 		stats.BySeverity[r.Severity]++
 		if err := reporters.Report(r); err != nil {

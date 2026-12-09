@@ -3,6 +3,7 @@ package output
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/bananeadin-code/saasift/internal/findings"
@@ -28,7 +29,6 @@ type jsonResult struct {
 	Details  []string          `json:"details,omitempty"`
 }
 
-
 type jsonReport struct {
 	Tool    string       `json:"tool"`
 	Target  string       `json:"target"`
@@ -36,12 +36,10 @@ type jsonReport struct {
 	Results []jsonResult `json:"results"`
 }
 
-
 type JSON struct {
 	w      io.Writer
 	report jsonReport
 }
-
 
 func NewJSON(w io.Writer, target string) *JSON {
 	return &JSON{
@@ -56,9 +54,13 @@ func NewJSON(w io.Writer, target string) *JSON {
 }
 
 func (j *JSON) Report(r scanner.Result) error {
+	url := j.report.Target + "/" + r.Path
+	if strings.Contains(r.Path, "://") {
+		url = r.Path // recurso de la nube: ya es una URL completa
+	}
 	j.report.Results = append(j.report.Results, jsonResult{
-		Path:        "/" + r.Path,
-		URL:         j.report.Target + "/" + r.Path,
+		Path:        displayPath(r),
+		URL:         url,
 		Status:      r.Status,
 		Size:        r.Size,
 		Words:       r.Words,

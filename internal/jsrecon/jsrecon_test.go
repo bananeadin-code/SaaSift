@@ -94,6 +94,9 @@ func TestAnalyze(t *testing.T) {
 	if strings.Contains(details, "w3.org") {
 		t.Errorf("w3.org es ruido y no debería aparecer: %s", details)
 	}
+	if n := strings.Count(details, "Hosts:"); n != 1 {
+		t.Errorf("la línea Hosts: aparece %d veces, esperaba 1: %s", n, details)
+	}
 	if js.Severity != findings.Low || len(js.Secrets) != 1 {
 		t.Errorf("script: severidad %v con %d secretos, esperaba low con 1", js.Severity, len(js.Secrets))
 	}
@@ -125,6 +128,9 @@ func TestAnalyze(t *testing.T) {
 	if slices.Contains(rep.Paths, "logo.png") {
 		t.Errorf("logo.png es un archivo estático: %v", rep.Paths)
 	}
+	if !slices.Contains(rep.Hosts, "mi-bucket.s3.amazonaws.com") {
+		t.Errorf("Hosts debería incluir el bucket: %v", rep.Hosts)
+	}
 }
 
 func TestEndpoints(t *testing.T) {
@@ -138,9 +144,10 @@ func TestEndpoints(t *testing.T) {
 
 func TestInterestingHosts(t *testing.T) {
 	js := []byte(`"https://api.renbotia.com/v1" "https://app.renbotia.com" "https://reactjs.org/docs"
-	"https://proyecto.firebaseio.com" "http://www.w3.org/2000/svg" "https://datos.s3.us-east-1.amazonaws.com/x"`)
+"https://proyecto.firebaseio.com" "http://www.w3.org/2000/svg" "https://datos.s3.us-east-1.amazonaws.com/x"
+"https://fonts.googleapis.com/css2" "https://archivos.storage.googleapis.com/a"`)
 	got := InterestingHosts("app.renbotia.com", js)
-	want := []string{"api.renbotia.com", "datos.s3.us-east-1.amazonaws.com", "proyecto.firebaseio.com"}
+	want := []string{"api.renbotia.com", "archivos.storage.googleapis.com", "datos.s3.us-east-1.amazonaws.com", "proyecto.firebaseio.com"}
 	if !slices.Equal(got, want) {
 		t.Errorf("InterestingHosts = %v, esperaba %v", got, want)
 	}

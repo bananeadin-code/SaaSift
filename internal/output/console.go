@@ -9,7 +9,6 @@ import (
 	"github.com/bananeadin-code/saasift/internal/scanner"
 )
 
-
 const (
 	reset   = "\033[0m"
 	dim     = "\033[2m"
@@ -27,18 +26,17 @@ type Console struct {
 	colors bool
 }
 
-
 func NewConsole(w io.Writer, colors bool) *Console {
 	return &Console{w: w, colors: colors}
 }
 
 func (c *Console) Report(r scanner.Result) error {
-	target := "/" + r.Path
+	target := displayPath(r)
 	if r.Location != "" {
 		target += " -> " + r.Location
 	}
 	line := fmt.Sprintf("[%d] %-45s %8dB %6dW %5dL  %s",
-			    r.Status, target, r.Size, r.Words, r.Lines, r.ContentType)
+		r.Status, target, r.Size, r.Words, r.Lines, r.ContentType)
 	if r.Source != "" {
 		line += "  (" + r.Source + ")"
 	}
@@ -54,7 +52,6 @@ func (c *Console) Report(r scanner.Result) error {
 		color = dim
 	}
 	out := c.paint(color, line)
-
 
 	if r.Severity > findings.Info {
 		out += "  " + c.paint(severityColor(r.Severity), strings.ToUpper(r.Severity.String()))
@@ -89,30 +86,30 @@ func (c *Console) paint(color, text string) string {
 
 func statusColor(status int) string {
 	switch {
-		case status >= 200 && status < 300:
-			return green
-		case status >= 300 && status < 400:
-			return cyan
-		case status == 401 || status == 403:
-			return yellow
-		case status >= 500:
-			return purple
-		default:
-			return blue
+	case status >= 200 && status < 300:
+		return green
+	case status >= 300 && status < 400:
+		return cyan
+	case status == 401 || status == 403:
+		return yellow
+	case status >= 500:
+		return purple
+	default:
+		return blue
 	}
 }
 
 func severityColor(s findings.Severity) string {
 	switch s {
-		case findings.Critical:
-			return boldRed
-		case findings.High:
-			return red
-		case findings.Medium:
-			return yellow
-		case findings.Low:
-			return cyan
-		default:
-			return reset
+	case findings.Critical:
+		return boldRed
+	case findings.High:
+		return red
+	case findings.Medium:
+		return yellow
+	case findings.Low:
+		return cyan
+	default:
+		return reset
 	}
 }

@@ -32,6 +32,7 @@ type Report struct {
 	Scripts       int
 	Results       []scanner.Result
 	Paths         []string
+	Hosts         []string
 }
 
 func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string) (Report, error) {
@@ -60,9 +61,20 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 		}
 	}
 
+	seenHost := map[string]bool{}
+	addHosts := func(hosts []string) {
+		for _, h := range hosts {
+			if !seenHost[h] {
+				seenHost[h] = true
+				rep.Hosts = append(rep.Hosts, h)
+			}
+		}
+	}
+
 	rep.InlineScripts = countInlineScripts(page.body)
-	pageResult, endpoints := inspect(base, page, "", "html")
+	pageResult, endpoints, hosts := inspect(base, page, "", "html")
 	addPaths(endpoints)
+	addHosts(hosts)
 	if pageResult.Severity > findings.Info || len(pageResult.Details) > 0 {
 		rep.Results = append(rep.Results, pageResult)
 	}
@@ -74,8 +86,9 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 		}
 		rep.Scripts++
 
-		res, endpoints := inspect(base, js, relPath(script), "javascript")
+		res, endpoints, hosts := inspect(base, js, relPath(script), "javascript")
 		addPaths(endpoints)
+		addHosts(hosts)
 
 		if len(res.Secrets) > 0 || len(res.Details) > 0 {
 			rep.Results = append(rep.Results, res)
@@ -88,7 +101,7 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 	return rep, nil
 }
 
-func inspect(base *url.URL, doc response, path, source string) (scanner.Result, []string) {
+func inspect(base *url.URL, doc response, path, source string) (scanner.Result, []string, []string) {
 	res := scanner.Result{
 		Path:        path,
 		Status:      doc.status,
@@ -110,13 +123,18 @@ func inspect(base *url.URL, doc response, path, source string) (scanner.Result, 
 	if len(api) > 0 {
 		res.Details = append(res.Details, "API endpoints: "+joinCapped(api))
 	}
-	if hosts := InterestingHosts(base.Hostname(), doc.body); len(hosts) > 0 {
+	for _, m := range res.Secrets {
+		res.Severity = max(res.Severity, m.Severity)
+	}
+	hosts := InterestingHosts(base.Hostname(), doc.body)
+	if len(hosts) > 0 {
 		res.Details = append(res.Details, "Hosts: "+joinCapped(hosts))
 	}
 	for _, m := range res.Secrets {
 		res.Severity = max(res.Severity, m.Severity)
 	}
-	return res, endpoints
+	return res, endpoints, hosts
+
 }
 
 var scriptTagRe = regexp.MustCompile(`(?is)<script\b([^>]*)>`)
@@ -204,7 +222,8 @@ var hostRe = regexp.MustCompile(`https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})`)
 
 var cloudSuffixes = []string{
 	"amazonaws.com", "cloudfront.net", "firebaseio.com", "firebaseapp.com",
-	"googleapis.com", "appspot.com", "supabase.co", "herokuapp.com", "vercel.app",
+	"storage.googleapis.com", "firebasestorage.googleapis.com", "appspot.com",
+	"supabase.co", "herokuapp.com", "vercel.app",
 	"netlify.app", "azurewebsites.net", "blob.core.windows.net",
 	"digitaloceanspaces.com", "r2.dev",
 }

@@ -178,3 +178,13 @@ func TestStatsSummary_Severities(t *testing.T) {
 		t.Errorf("resumen inesperado:\n%s", got)
 	}
 }
+
+func TestDisplayPath(t *testing.T) {
+	if got := displayPath(scanner.Result{Path: "robots.txt"}); got != "/robots.txt" {
+		t.Errorf("ruta normal: %q", got)
+	}
+	cloudURL := "https://mi-bucket.s3.amazonaws.com/?list-type=2&max-keys=5"
+	if got := displayPath(scanner.Result{Path: cloudURL}); got != cloudURL {
+		t.Errorf("recurso de la nube: %q", got)
+	}
+}
