@@ -83,12 +83,12 @@ func main() {
 
 	var data []byte
 	switch *wordlist {
-		case "":
-			data = []byte(wordlists.SaaS)
-		case "-":
-			data, err = io.ReadAll(os.Stdin)
-		default:
-			data, err = os.ReadFile(*wordlist)
+	case "":
+		data = []byte(wordlists.SaaS)
+	case "-":
+		data, err = io.ReadAll(os.Stdin)
+	default:
+		data, err = os.ReadFile(*wordlist)
 	}
 	if err != nil {
 		fail("could not read wordlist:", err)
@@ -101,7 +101,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Warning: discovery failed:", err)
 		}
 		fmt.Fprintf(os.Stderr, "Discovered %d paths in robots.txt, %d directories in sitemaps (from %d URLs)\n",
-			    len(found.Robots), len(found.SitemapDirs), found.SitemapURLs)
+			len(found.Robots), len(found.SitemapDirs), found.SitemapURLs)
 
 		all := append(found.Robots, found.SitemapDirs...)
 		paths = scanner.Unique(append(all, paths...))
@@ -113,8 +113,8 @@ func main() {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Warning: JavaScript analysis failed:", err)
 		}
-		fmt.Fprintf(os.Stderr, "Analyzed %d scripts: %d findings, %d paths found in JavaScript\n",
-			    jsReport.Scripts, len(jsReport.Results), len(jsReport.Paths))
+		fmt.Fprintf(os.Stderr, "Analyzed main page (%d inline scripts) and %d external scripts: %d findings, %d paths found\n",
+			jsReport.InlineScripts, jsReport.Scripts, len(jsReport.Results), len(jsReport.Paths))
 
 		paths = scanner.Unique(append(jsReport.Paths, paths...))
 	}
@@ -150,8 +150,8 @@ func main() {
 		Retries:   *retries,
 		UserAgent: *userAgent,
 		Headers:   http.Header(headers),
-			 Rate:      *rate,
-			 Calibrate: *calibrate,
+		Rate:      *rate,
+		Calibrate: *calibrate,
 	}, client)
 
 	userFilter := filter.Filter{
@@ -178,26 +178,26 @@ func main() {
 		stats.Processed++
 
 		switch {
-			case r.Err != nil:
-				stats.Errors++
-				progress.Clear()
-				fmt.Fprintln(os.Stderr, "[ERR]", r.Path, r.Err)
+		case r.Err != nil:
+			stats.Errors++
+			progress.Clear()
+			fmt.Fprintln(os.Stderr, "[ERR]", r.Path, r.Err)
 
-				case userFilter.Match(r.Status, r.Size, r.Words),
-				r.Filtered != "" && !*verbose:
+		case userFilter.Match(r.Status, r.Size, r.Words),
+			r.Filtered != "" && !*verbose:
+			stats.Filtered++
+
+		default:
+			if r.Filtered == "" {
+				stats.Found++
+				stats.BySeverity[r.Severity]++
+			} else {
 				stats.Filtered++
-
-			default:
-				if r.Filtered == "" {
-					stats.Found++
-					stats.BySeverity[r.Severity]++
-				} else {
-					stats.Filtered++
-				}
-				progress.Clear()
-				if err := reporters.Report(r); err != nil {
-					fmt.Fprintln(os.Stderr, "Error writing results:", err)
-				}
+			}
+			progress.Clear()
+			if err := reporters.Report(r); err != nil {
+				fmt.Fprintln(os.Stderr, "Error writing results:", err)
+			}
 		}
 		progress.Draw(stats, false)
 	}

@@ -1,6 +1,3 @@
-// Package jsrecon analiza el JavaScript del frontend: descarga la página
-// principal, encuentra sus scripts reales, prueba sus source maps y busca
-// endpoints, hosts y secretos dentro del código.
 package jsrecon
 
 import (
@@ -25,18 +22,17 @@ import (
 const (
 	maxHTML    = 2 << 20
 	maxJS      = 8 << 20
-maxMap     = 32 << 20
-maxScripts = 40
-maxListed  = 15
+	maxMap     = 32 << 20
+	maxScripts = 40
+	maxListed  = 15
 )
 
-
 type Report struct {
-	Scripts int
-	Results []scanner.Result
-	Paths   []string
+	InlineScripts int
+	Scripts       int
+	Results       []scanner.Result
+	Paths         []string
 }
-
 
 func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string) (Report, error) {
 	base, err := url.Parse(strings.TrimRight(baseURL, "/") + "/")
@@ -55,6 +51,22 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 	var rep Report
 	seenPath := map[string]bool{}
 
+	addPaths := func(endpoints []string) {
+		for _, e := range endpoints {
+			if !seenPath[e] {
+				seenPath[e] = true
+				rep.Paths = append(rep.Paths, strings.TrimLeft(e, "/"))
+			}
+		}
+	}
+
+	rep.InlineScripts = countInlineScripts(page.body)
+	pageResult, endpoints := inspect(base, page, "", "html")
+	addPaths(endpoints)
+	if pageResult.Severity > findings.Info || len(pageResult.Details) > 0 {
+		rep.Results = append(rep.Results, pageResult)
+	}
+
 	for _, script := range ScriptURLs(base, page.body) {
 		js, err := get(ctx, &c, script.String(), userAgent, maxJS)
 		if err != nil || js.status != http.StatusOK {
@@ -62,37 +74,8 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 		}
 		rep.Scripts++
 
-		res := scanner.Result{
-			Path:        relPath(script),
-			Status:      js.status,
-			Size:        len(js.body),
-			Words:       len(bytes.Fields(js.body)),
-			Lines:       bytes.Count(js.body, []byte("\n")) + 1,
-			ContentType: js.contentType,
-			Source:      "javascript",
-			Secrets:     secrets.Scan(js.body),
-		}
-
-		var api []string
-		for _, e := range Endpoints(js.body) {
-			if !seenPath[e] {
-				seenPath[e] = true
-				rep.Paths = append(rep.Paths, strings.TrimLeft(e, "/"))
-			}
-			if looksLikeAPI(e) {
-				api = append(api, e)
-			}
-		}
-		if len(api) > 0 {
-			res.Details = append(res.Details, "API endpoints: "+joinCapped(api))
-		}
-		if hosts := InterestingHosts(base.Hostname(), js.body); len(hosts) > 0 {
-			res.Details = append(res.Details, "Hosts: "+joinCapped(hosts))
-		}
-
-		for _, m := range res.Secrets {
-			res.Severity = max(res.Severity, m.Severity)
-		}
+		res, endpoints := inspect(base, js, relPath(script), "javascript")
+		addPaths(endpoints)
 
 		if len(res.Secrets) > 0 || len(res.Details) > 0 {
 			rep.Results = append(rep.Results, res)
@@ -105,6 +88,48 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 	return rep, nil
 }
 
+func inspect(base *url.URL, doc response, path, source string) (scanner.Result, []string) {
+	res := scanner.Result{
+		Path:        path,
+		Status:      doc.status,
+		Size:        len(doc.body),
+		Words:       len(bytes.Fields(doc.body)),
+		Lines:       bytes.Count(doc.body, []byte("\n")) + 1,
+		ContentType: doc.contentType,
+		Source:      source,
+		Secrets:     secrets.Scan(doc.body),
+	}
+
+	endpoints := Endpoints(doc.body)
+	var api []string
+	for _, e := range endpoints {
+		if looksLikeAPI(e) {
+			api = append(api, e)
+		}
+	}
+	if len(api) > 0 {
+		res.Details = append(res.Details, "API endpoints: "+joinCapped(api))
+	}
+	if hosts := InterestingHosts(base.Hostname(), doc.body); len(hosts) > 0 {
+		res.Details = append(res.Details, "Hosts: "+joinCapped(hosts))
+	}
+	for _, m := range res.Secrets {
+		res.Severity = max(res.Severity, m.Severity)
+	}
+	return res, endpoints
+}
+
+var scriptTagRe = regexp.MustCompile(`(?is)<script\b([^>]*)>`)
+
+func countInlineScripts(html []byte) int {
+	n := 0
+	for _, m := range scriptTagRe.FindAllSubmatch(html, -1) {
+		if !bytes.Contains(bytes.ToLower(m[1]), []byte("src=")) {
+			n++
+		}
+	}
+	return n
+}
 
 var (
 	scriptSrcRe = regexp.MustCompile(`(?is)<script\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]+)`)
@@ -159,10 +184,10 @@ func Endpoints(js []byte) []string {
 		if seen[p] || strings.HasPrefix(p, "//") || strings.Contains(p, "..") ||
 			!strings.ContainsAny(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") ||
 			assetExts[strings.ToLower(path.Ext(p))] {
-				continue
-			}
-			seen[p] = true
-			out = append(out, p)
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
 	}
 	return out
 }
@@ -172,7 +197,7 @@ var versionRe = regexp.MustCompile(`/v[0-9]+(/|$)`)
 func looksLikeAPI(p string) bool {
 	l := strings.ToLower(p)
 	return strings.Contains(l, "/api") || strings.Contains(l, "graphql") ||
-	strings.Contains(l, "/auth") || strings.Contains(l, "/admin") || versionRe.MatchString(l)
+		strings.Contains(l, "/auth") || strings.Contains(l, "/admin") || versionRe.MatchString(l)
 }
 
 var hostRe = regexp.MustCompile(`https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})`)
@@ -217,7 +242,6 @@ func rootDomain(host string) string {
 	return strings.Join(parts[len(parts)-2:], ".")
 }
 
-
 var sourceMapCommentRe = regexp.MustCompile(`//[#@]\s*sourceMappingURL=(\S+)`)
 
 type sourceMap struct {
@@ -251,7 +275,6 @@ func probeSourceMap(ctx context.Context, c *http.Client, base, script *url.URL, 
 	if err != nil || resp.status != http.StatusOK {
 		return scanner.Result{}, false
 	}
-
 
 	var sm sourceMap
 	if json.Unmarshal(resp.body, &sm) != nil || sm.Version != 3 || len(sm.Sources) == 0 {
@@ -306,7 +329,6 @@ func hasContent(contents []string) bool {
 	return false
 }
 
-
 type response struct {
 	status      int
 	contentType string
@@ -339,7 +361,6 @@ func sameHost(a, b *url.URL) bool {
 func relPath(u *url.URL) string {
 	return strings.TrimPrefix(u.EscapedPath(), "/")
 }
-
 
 func joinCapped(items []string) string {
 	if len(items) <= maxListed {
