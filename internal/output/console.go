@@ -39,6 +39,9 @@ func (c *Console) Report(r scanner.Result) error {
 	}
 	line := fmt.Sprintf("[%d] %-45s %8dB %6dW %5dL  %s",
 			    r.Status, target, r.Size, r.Words, r.Lines, r.ContentType)
+	if r.Source != "" {
+		line += "  (" + r.Source + ")"
+	}
 	if r.WAF != "" {
 		line += "  [blocked by " + r.WAF + "]"
 	}
@@ -60,6 +63,11 @@ func (c *Console) Report(r scanner.Result) error {
 		return err
 	}
 
+	for _, d := range r.Details {
+		if _, err := fmt.Fprintf(c.w, "      · %s\n", d); err != nil {
+			return err
+		}
+	}
 
 	for _, m := range r.Secrets {
 		tag := c.paint(severityColor(m.Severity), "["+m.Severity.String()+"]")

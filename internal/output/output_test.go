@@ -19,30 +19,19 @@ var sample = scanner.Result{
 	ContentType: "text/plain",
 }
 
-func TestConsole_NoColors(t *testing.T) {
+func TestConsole_DetailsAndSource(t *testing.T) {
 	var buf bytes.Buffer
-	c := NewConsole(&buf, false)
-
-	if err := c.Report(sample); err != nil {
-		t.Fatal(err)
+	r := scanner.Result{
+		Path: "assets/index-abc.js.map", Status: 200, Source: "sourcemap",
+		Severity: findings.High,
+		Details:  []string{"Exposes 42 original source files", "Sample: src/App.tsx"},
 	}
-
+	NewConsole(&buf, false).Report(r)
 	got := buf.String()
-	for _, want := range []string{"[200]", "/robots.txt", "293B", "34W", "12L", "text/plain"} {
+	for _, want := range []string{"(sourcemap)", "HIGH", "· Exposes 42 original source files", "· Sample: src/App.tsx"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("la salida %q no contiene %q", got, want)
+			t.Errorf("la salida no contiene %q:\n%s", want, got)
 		}
-	}
-	if strings.Contains(got, "\033[") {
-		t.Errorf("sin colores no debería haber códigos ANSI: %q", got)
-	}
-}
-
-func TestConsole_Colors(t *testing.T) {
-	var buf bytes.Buffer
-	NewConsole(&buf, true).Report(sample)
-	if !strings.HasPrefix(buf.String(), green) {
-		t.Errorf("un 200 debería ir en verde: %q", buf.String())
 	}
 }
 

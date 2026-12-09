@@ -42,6 +42,8 @@ type Result struct {
 	Severity findings.Severity
 	WAF string
 	Secrets []secrets.Match
+	Source string
+	Details []string
 	retryAfter  string
 	body []byte
 }

@@ -17,7 +17,7 @@ type CSV struct {
 
 func NewCSV(w io.Writer) (*CSV, error) {
 	c := &CSV{w: csv.NewWriter(w)}
-	header := []string{"path", "status", "size", "words", "lines", "content_type", "location", "filtered", "severity", "waf", "secrets"}
+	header := []string{"path", "status", "size", "words", "lines", "content_type", "location", "filtered", "severity", "waf", "secrets", "source", "details"}
 	if err := c.w.Write(header); err != nil {
 		return nil, err
 	}
@@ -42,6 +42,8 @@ func (c *CSV) Report(r scanner.Result) error {
 			 r.Severity.String(),
 			 r.WAF,
 			 strings.Join(found, "; "),
+			 r.Source,
+			 strings.Join(r.Details, " | "),
 	})
 }
 

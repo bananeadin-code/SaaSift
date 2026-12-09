@@ -24,7 +24,10 @@ type jsonResult struct {
 	Severity findings.Severity `json:"severity"`
 	WAF      string            `json:"waf,omitempty"`
 	Secrets  []secrets.Match   `json:"secrets,omitempty"`
+	Source   string            `json:"source,omitempty"`
+	Details  []string          `json:"details,omitempty"`
 }
+
 
 type jsonReport struct {
 	Tool    string       `json:"tool"`
@@ -66,6 +69,8 @@ func (j *JSON) Report(r scanner.Result) error {
 		Severity:    r.Severity,
 		WAF:         r.WAF,
 		Secrets:     r.Secrets,
+		Source:      r.Source,
+		Details:     r.Details,
 	})
 	return nil
 }

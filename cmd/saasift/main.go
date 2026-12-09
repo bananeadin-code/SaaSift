@@ -16,6 +16,7 @@ import (
 	"github.com/bananeadin-code/saasift/internal/discovery"
 	"github.com/bananeadin-code/saasift/internal/filter"
 	"github.com/bananeadin-code/saasift/internal/httpclient"
+	"github.com/bananeadin-code/saasift/internal/jsrecon"
 	"github.com/bananeadin-code/saasift/internal/output"
 	"github.com/bananeadin-code/saasift/internal/scanner"
 	"github.com/bananeadin-code/saasift/internal/wordlists"
@@ -27,7 +28,6 @@ func fail(args ...any) {
 }
 
 func main() {
-
 	target := flag.String("u", "", "Target URL, e.g. http://localhost:8000")
 	wordlist := flag.String("w", "", "Wordlist path, or - for stdin (default: built-in SaaS wordlist)")
 	threads := flag.Int("t", 10, "Number of concurrent workers")
@@ -50,25 +50,22 @@ func main() {
 	outFile := flag.String("o", "", "Save results to a file: .json or .csv")
 	noColor := flag.Bool("no-color", false, "Disable colored output")
 	discover := flag.Bool("discover", true, "Add paths from robots.txt and sitemap.xml (disable with -discover=false)")
+	analyzeJS := flag.Bool("js", true, "Analyze the frontend JavaScript: source maps, endpoints, secrets (disable with -js=false)")
 	flag.Parse()
 
 	if *target == "" {
-		fmt.Println("Error: you must specify -u")
+		fmt.Fprintln(os.Stderr, "Error: you must specify -u")
 		flag.Usage()
 		os.Exit(1)
 	}
 	if *threads < 1 {
-		fmt.Println("Error: -t must be at least 1")
-		os.Exit(1)
+		fail("-t must be at least 1")
 	}
 	if *retries < 0 {
-		fmt.Println("Error: -retries cannot be negative")
-		os.Exit(1)
+		fail("-retries cannot be negative")
 	}
-
 	if *rate < 0 || *rate > 10000 {
-		fmt.Println("Error: -rate must be between 0 and 10000")
-		os.Exit(1)
+		fail("-rate must be between 0 and 10000")
 	}
 
 	client, err := httpclient.New(httpclient.Options{
@@ -86,17 +83,16 @@ func main() {
 
 	var data []byte
 	switch *wordlist {
-	case "":
-		data = []byte(wordlists.SaaS)
-	case "-":
-		data, err = io.ReadAll(os.Stdin)
-	default:
-		data, err = os.ReadFile(*wordlist)
+		case "":
+			data = []byte(wordlists.SaaS)
+		case "-":
+			data, err = io.ReadAll(os.Stdin)
+		default:
+			data, err = os.ReadFile(*wordlist)
 	}
 	if err != nil {
 		fail("could not read wordlist:", err)
 	}
-
 	paths := scanner.ParsePaths(data)
 
 	if *discover {
@@ -105,10 +101,22 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Warning: discovery failed:", err)
 		}
 		fmt.Fprintf(os.Stderr, "Discovered %d paths in robots.txt, %d directories in sitemaps (from %d URLs)\n",
-			len(found.Robots), len(found.SitemapDirs), found.SitemapURLs)
+			    len(found.Robots), len(found.SitemapDirs), found.SitemapURLs)
 
 		all := append(found.Robots, found.SitemapDirs...)
 		paths = scanner.Unique(append(all, paths...))
+	}
+
+	var jsReport jsrecon.Report
+	if *analyzeJS {
+		jsReport, err = jsrecon.Analyze(ctx, client, *target, *userAgent)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Warning: JavaScript analysis failed:", err)
+		}
+		fmt.Fprintf(os.Stderr, "Analyzed %d scripts: %d findings, %d paths found in JavaScript\n",
+			    jsReport.Scripts, len(jsReport.Results), len(jsReport.Paths))
+
+		paths = scanner.Unique(append(jsReport.Paths, paths...))
 	}
 
 	colors := !*noColor && os.Getenv("NO_COLOR") == "" && output.IsTerminal(os.Stdout)
@@ -142,8 +150,8 @@ func main() {
 		Retries:   *retries,
 		UserAgent: *userAgent,
 		Headers:   http.Header(headers),
-		Rate:      *rate,
-		Calibrate: *calibrate,
+			 Rate:      *rate,
+			 Calibrate: *calibrate,
 	}, client)
 
 	userFilter := filter.Filter{
@@ -155,6 +163,14 @@ func main() {
 	stats := output.Stats{Total: len(paths), Start: time.Now()}
 	progress := output.NewProgress(os.Stderr, output.IsTerminal(os.Stderr))
 
+	for _, r := range jsReport.Results {
+		stats.Found++
+		stats.BySeverity[r.Severity]++
+		if err := reporters.Report(r); err != nil {
+			fmt.Fprintln(os.Stderr, "Error writing results:", err)
+		}
+	}
+
 	for r := range s.Run(ctx, strings.NewReader(strings.Join(paths, "\n"))) {
 		if r.Err != nil && errors.Is(r.Err, context.Canceled) {
 			continue
@@ -162,33 +178,32 @@ func main() {
 		stats.Processed++
 
 		switch {
-		case r.Err != nil:
-			stats.Errors++
-			progress.Clear()
-			fmt.Fprintln(os.Stderr, "[ERR]", r.Path, r.Err)
+			case r.Err != nil:
+				stats.Errors++
+				progress.Clear()
+				fmt.Fprintln(os.Stderr, "[ERR]", r.Path, r.Err)
 
-		case userFilter.Match(r.Status, r.Size, r.Words),
-			r.Filtered != "" && !*verbose:
-			stats.Filtered++
-
-		default:
-			if r.Filtered == "" {
-				stats.Found++
-				stats.BySeverity[r.Severity]++
-			} else {
+				case userFilter.Match(r.Status, r.Size, r.Words),
+				r.Filtered != "" && !*verbose:
 				stats.Filtered++
-			}
-			progress.Clear()
-			if err := reporters.Report(r); err != nil {
-				fmt.Fprintln(os.Stderr, "Error writing results:", err)
-			}
+
+			default:
+				if r.Filtered == "" {
+					stats.Found++
+					stats.BySeverity[r.Severity]++
+				} else {
+					stats.Filtered++
+				}
+				progress.Clear()
+				if err := reporters.Report(r); err != nil {
+					fmt.Fprintln(os.Stderr, "Error writing results:", err)
+				}
 		}
 		progress.Draw(stats, false)
 	}
 
 	stats.Throttled = s.Throttled()
 	progress.Clear()
-
 	if err := reporters.Close(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error saving results:", err)
 	}
