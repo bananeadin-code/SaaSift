@@ -4,3 +4,4 @@ pruebas*.txt
 *.json
 *.csv
 hallazgos.txt
+*.sarif
