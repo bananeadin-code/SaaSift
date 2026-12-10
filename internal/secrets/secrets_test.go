@@ -7,7 +7,6 @@ import (
 	"github.com/bananeadin-code/saasift/internal/findings"
 )
 
-
 var (
 	fakeAWSKey    = "AKIA" + "IOSFODNN7EXAMPLE"
 	fakeAWSSecret = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"

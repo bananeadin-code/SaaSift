@@ -27,8 +27,8 @@ var wafSignatures = []wafSignature{
 	}},
 	{"Cloudflare", func(h http.Header, b []byte) bool {
 		return h.Get("Cf-Mitigated") != "" ||
-		containsAll(b, "cloudflare", "ray id") ||
-		containsAll(b, "attention required! | cloudflare")
+			containsAll(b, "cloudflare", "ray id") ||
+			containsAll(b, "attention required! | cloudflare")
 	}},
 	{"Akamai", func(h http.Header, b []byte) bool {
 		return strings.Contains(h.Get("Server"), "AkamaiGHost") && containsAll(b, "access denied", "reference #")

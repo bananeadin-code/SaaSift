@@ -10,13 +10,13 @@ import (
 )
 
 type Stats struct {
-	Total     int
-	Processed int
-	Found     int
-	Filtered  int
-	Errors    int
-	Throttled int64
-	Start     time.Time
+	Total      int
+	Processed  int
+	Found      int
+	Filtered   int
+	Errors     int
+	Throttled  int64
+	Start      time.Time
 	BySeverity [findings.Critical + 1]int
 }
 
@@ -34,13 +34,12 @@ func (s Stats) Rate() float64 {
 
 func (s Stats) Summary() string {
 	sum := fmt.Sprintf("Done: %d requests | %d found | %d filtered | %d errors",
-			   s.Processed, s.Found, s.Filtered, s.Errors)
+		s.Processed, s.Found, s.Filtered, s.Errors)
 	if s.Throttled > 0 {
 		sum += fmt.Sprintf(" | %d throttled (429)", s.Throttled)
 	}
 	sum += fmt.Sprintf(" | %s (%.1f req/s)",
-			   s.Elapsed().Round(100*time.Millisecond), s.Rate())
-
+		s.Elapsed().Round(100*time.Millisecond), s.Rate())
 
 	var parts []string
 	for sev := findings.Critical; sev > findings.Info; sev-- {

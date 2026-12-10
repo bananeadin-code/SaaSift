@@ -16,7 +16,6 @@ import (
 	"github.com/bananeadin-code/saasift/internal/secrets"
 )
 
-
 const DefaultUserAgent = "SaaSift/0.1 (+https://github.com/bananeadin-code/saasift)"
 
 type Config struct {
@@ -39,13 +38,13 @@ type Result struct {
 	Location    string
 	Filtered    string
 	Err         error
-	Severity findings.Severity
-	WAF string
-	Secrets []secrets.Match
-	Source string
-	Details []string
+	Severity    findings.Severity
+	WAF         string
+	Secrets     []secrets.Match
+	Source      string
+	Details     []string
 	retryAfter  string
-	body []byte
+	body        []byte
 }
 
 const maxBodySize = 512 * 1024
