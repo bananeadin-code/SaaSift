@@ -88,7 +88,7 @@ func TestRun_OutputGoesToTheRightPlace(t *testing.T) {
 
 func TestRun_SARIF(t *testing.T) {
 	srv := leakyServer(t)
-	file := filepath.Join(t.TempDir(), "results.sarif") // carpeta temporal que se borra sola
+	file := filepath.Join(t.TempDir(), "results.sarif")
 	args := append(baseArgs(srv.URL), "-o", file)
 	if code, _, stderr := runSaaSift(t, ".env\n", args...); code != exitOK {
 		t.Fatalf("código = %d\n%s", code, stderr)
@@ -163,5 +163,78 @@ func TestRun_ScriptsAreNotReportedTwice(t *testing.T) {
 	}
 	if n := strings.Count(stdout, "/main.js "); n != 1 {
 		t.Errorf("/main.js aparece %d veces, esperaba 1:\n%s", n, stdout)
+	}
+}
+
+func TestRun_APIFlag(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/items":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `[{"id":1}]`)
+		case "/api/v1/admin":
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":"unauthorized"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(api.Close)
+
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<html><script src="/app.js"></script></html>`)
+		case "/app.js":
+			fmt.Fprint(w, `fetch("/api/v1/items");fetch("/api/v1/admin");fetch("/api/v1/gone")`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(front.Close)
+
+	code, stdout, stderr := runSaaSift(t, "", "-u", front.URL, "-w", "-", "-discover=false", "-api", api.URL)
+	if code != exitOK {
+		t.Fatalf("código = %d\n%s", code, stderr)
+	}
+	for _, want := range []string{api.URL + "/api/v1/items", api.URL + "/api/v1/admin"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout debería incluir %s:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, api.URL+"/api/v1/gone") {
+		t.Errorf("un 404 de la API no es un hallazgo:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "Scanning 3 API endpoints") {
+		t.Errorf("stderr debería anunciar el escaneo de la API:\n%s", stderr)
+	}
+}
+
+func TestRun_APIRequiresJS(t *testing.T) {
+	code, _, stderr := runSaaSift(t, "", "-u", "http://127.0.0.1:1", "-js=false", "-api", "http://127.0.0.1:2")
+	if code != exitError || !strings.Contains(stderr, "-api needs -js") {
+		t.Errorf("código %d, stderr %q", code, stderr)
+	}
+}
+
+func TestRun_SecurityTxtOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/security.txt" {
+			fmt.Fprint(w, "Contact: mailto:security@example.com\nExpires: 2099-01-01T00:00:00Z\n")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	code, stdout, stderr := runSaaSift(t, ".well-known/security.txt\nsecurity.txt\n", "-u", srv.URL, "-w", "-", "-js=false")
+	if code != exitOK {
+		t.Fatalf("código = %d\n%s", code, stderr)
+	}
+	if n := strings.Count(stdout, "/.well-known/security.txt "); n != 1 {
+		t.Errorf("security.txt aparece %d veces, esperaba 1:\n%s", n, stdout)
+	}
+	if !strings.Contains(stdout, "valid until 2099-01-01") || !strings.Contains(stdout, "mailto:security@example.com") {
+		t.Errorf("faltan los detalles de security.txt:\n%s", stdout)
 	}
 }

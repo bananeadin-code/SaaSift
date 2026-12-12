@@ -22,11 +22,12 @@ type jsonResult struct {
 	Location    string `json:"location,omitempty"`
 	Filtered    string `json:"filtered,omitempty"`
 
-	Severity findings.Severity `json:"severity"`
-	WAF      string            `json:"waf,omitempty"`
-	Secrets  []secrets.Match   `json:"secrets,omitempty"`
-	Source   string            `json:"source,omitempty"`
-	Details  []string          `json:"details,omitempty"`
+	Severity  findings.Severity `json:"severity"`
+	WAF       string            `json:"waf,omitempty"`
+	Secrets   []secrets.Match   `json:"secrets,omitempty"`
+	Source    string            `json:"source,omitempty"`
+	Details   []string          `json:"details,omitempty"`
+	Endpoints []string
 }
 
 type jsonReport struct {
@@ -73,6 +74,7 @@ func (j *JSON) Report(r scanner.Result) error {
 		Secrets:     r.Secrets,
 		Source:      r.Source,
 		Details:     r.Details,
+		Endpoints:   r.Endpoints,
 	})
 	return nil
 }

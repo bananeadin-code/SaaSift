@@ -88,6 +88,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cloudCheck := fs.Bool("cloud", false, "Check cloud storage referenced by the app (S3, GCS, Firebase): ONLY for assets you are authorized to test")
 	var buckets stringList
 	fs.Var(&buckets, "bucket", "Also check this bucket: name, s3://name or gs://name (repeatable)")
+	apiBase := fs.String("api", "", "Also scan the API endpoints found in the JavaScript against this base URL, e.g. https://api.example.com")
 	failOn := fs.String("fail-on", "", "Exit with code 2 if a finding has this severity or higher: low, medium, high, critical")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 
@@ -103,8 +104,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 
-	// Validación
-
 	if *target == "" {
 		fmt.Fprintln(stderr, "Error: you must specify -u")
 		fs.Usage()
@@ -118,6 +117,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *rate < 0 || *rate > 10000 {
 		return fail(stderr, "-rate must be between 0 and 10000")
+	}
+	if *apiBase != "" && !*analyzeJS {
+		return fail(stderr, "-api needs -js: the endpoints come from the JavaScript analysis")
 	}
 	threshold := findings.Critical + 1
 	if *failOn != "" {
@@ -138,10 +140,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 
-	// Detención
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	// Diccionario
 	var data []byte
 	switch *wordlist {
 	case "":
@@ -156,8 +158,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	paths := scanner.ParsePaths(data)
 
-	// sitemap y robots
+	// hallazgos encontrados antes del escaneo (security.txt, JavaScript, nube)
+	var preResults []scanner.Result
 
+	// Descubrimiento de robots.txt y sitemap.xml
 	if *discover {
 		found, err := discovery.Discover(ctx, client, *target, *userAgent)
 		if err != nil {
@@ -167,9 +171,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			len(found.Robots), len(found.SitemapDirs), found.SitemapURLs)
 		all := append(found.Robots, found.SitemapDirs...)
 		paths = scanner.Unique(append(all, paths...))
+
+		preResults = append(preResults, discovery.CheckSecurityTxt(ctx, client, *target, *userAgent))
 	}
 
-	// Frontend y js
+	// analisis del front
 	var jsReport jsrecon.Report
 	if *analyzeJS {
 		jsReport, err = jsrecon.Analyze(ctx, client, *target, *userAgent)
@@ -179,22 +185,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Analyzed main page (%d inline scripts) and %d external scripts: %d findings, %d paths found\n",
 			jsReport.InlineScripts, jsReport.Scripts, len(jsReport.Results), len(jsReport.Paths))
 		paths = scanner.Unique(append(jsReport.Paths, paths...))
+		preResults = append(preResults, jsReport.Results...)
+
+		if *apiBase == "" && len(jsReport.APIEndpoints) > 0 {
+			for _, h := range jsReport.Hosts {
+				if strings.HasPrefix(h, "api.") {
+					fmt.Fprintf(stderr, "Tip: the frontend calls %s; add -api https://%s to scan its %d API endpoints"+
+						" (include the path prefix if the API uses one, e.g. /api)\n",
+						h, h, len(jsReport.APIEndpoints))
+					break
+				}
+			}
+		}
 	}
 
 	// Nube
-	var cloudResults []scanner.Result
+
 	if *cloudCheck || len(buckets) > 0 {
 		var hosts []string
 		if *cloudCheck {
 			hosts = jsReport.Hosts
 		}
 		assets := cloud.Collect(hosts, buckets)
-		cloudResults = cloud.NewChecker(client, *userAgent).CheckAll(ctx, assets)
+		preResults = append(preResults, cloud.NewChecker(client, *userAgent).CheckAll(ctx, assets)...)
 		fmt.Fprintf(stderr, "Checked %d cloud storage assets\n", len(assets))
 	}
 
-	// Reportes
-
+	// Reporters
 	colors := !*noColor && os.Getenv("NO_COLOR") == "" && isTerminal(stdout)
 	reporters := output.Multi{output.NewConsole(stdout, colors)}
 
@@ -223,31 +240,31 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	s := scanner.New(scanner.Config{
-		BaseURL:   *target,
-		Threads:   *threads,
-		Retries:   *retries,
-		UserAgent: *userAgent,
-		Headers:   http.Header(headers),
-		Rate:      *rate,
-		Calibrate: *calibrate,
-	}, client)
-
+	// Escaneo
 	userFilter := filter.Filter{
 		Codes: filterCodes,
 		Sizes: filterSizes,
 		Words: filterWords,
 	}
 
-	stats := output.Stats{Total: len(paths), Start: time.Now()}
+	var apiPaths []string
+	if *apiBase != "" {
+		apiPaths = jsReport.APIEndpoints
+	}
+	stats := output.Stats{Total: len(paths) + len(apiPaths), Start: time.Now()}
 	progress := output.NewProgress(stderr, isTerminal(stderr))
 
 	analyzed := map[string]bool{}
 	for _, p := range jsReport.Analyzed {
 		analyzed[p] = true
 	}
+	if *discover {
+		for _, p := range discovery.SecurityTxtPaths {
+			analyzed[p] = true
+		}
+	}
 
-	for _, r := range append(jsReport.Results, cloudResults...) {
+	for _, r := range preResults {
 		stats.Found++
 		stats.BySeverity[r.Severity]++
 		if err := reporters.Report(r); err != nil {
@@ -255,45 +272,63 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	for r := range s.Run(ctx, strings.NewReader(strings.Join(paths, "\n"))) {
-		if r.Err != nil && errors.Is(r.Err, context.Canceled) {
-			continue
-		}
-		stats.Processed++
+	var throttled int64
+	scan := func(baseURL string, list []string, skip map[string]bool, fullURLs bool) {
+		s := scanner.New(scanner.Config{
+			BaseURL:   baseURL,
+			Threads:   *threads,
+			Retries:   *retries,
+			UserAgent: *userAgent,
+			Headers:   http.Header(headers),
+			Rate:      *rate,
+			Calibrate: *calibrate,
+		}, client)
 
-		switch {
-		case r.Err != nil:
-			stats.Errors++
-			progress.Clear()
-			fmt.Fprintln(stderr, "[ERR]", r.Path, r.Err)
+		for r := range s.Run(ctx, strings.NewReader(strings.Join(list, "\n"))) {
+			if r.Err != nil && errors.Is(r.Err, context.Canceled) {
+				continue
+			}
+			stats.Processed++
+			if fullURLs {
+				r.Path = strings.TrimRight(baseURL, "/") + "/" + r.Path
+			}
 
-		case userFilter.Match(r.Status, r.Size, r.Words),
-			r.Filtered != "" && !*verbose:
-			stats.Filtered++
+			switch {
+			case r.Err != nil:
+				stats.Errors++
+				progress.Clear()
+				fmt.Fprintln(stderr, "[ERR]", r.Path, r.Err)
 
-		case userFilter.Match(r.Status, r.Size, r.Words),
-			r.Filtered != "" && !*verbose,
-			analyzed[r.Path]:
-			stats.Filtered++
-
-		default:
-			if r.Filtered == "" {
-				stats.Found++
-				stats.BySeverity[r.Severity]++
-			} else {
+			case userFilter.Match(r.Status, r.Size, r.Words),
+				r.Filtered != "" && !*verbose,
+				skip[r.Path]:
 				stats.Filtered++
+
+			default:
+				if r.Filtered == "" {
+					stats.Found++
+					stats.BySeverity[r.Severity]++
+				} else {
+					stats.Filtered++
+				}
+				progress.Clear()
+				if err := reporters.Report(r); err != nil {
+					fmt.Fprintln(stderr, "Error writing results:", err)
+				}
 			}
-			progress.Clear()
-			if err := reporters.Report(r); err != nil {
-				fmt.Fprintln(stderr, "Error writing results:", err)
-			}
+			progress.Draw(stats, false)
 		}
-		progress.Draw(stats, false)
+		throttled += s.Throttled()
 	}
 
-	// Salidas
+	scan(*target, paths, analyzed, false)
+	if len(apiPaths) > 0 && ctx.Err() == nil {
+		progress.Clear()
+		fmt.Fprintf(stderr, "Scanning %d API endpoints found in the JavaScript against %s\n", len(apiPaths), *apiBase)
+		scan(*apiBase, scanner.Unique(apiPaths), nil, true)
+	}
 
-	stats.Throttled = s.Throttled()
+	stats.Throttled = throttled
 	progress.Clear()
 	if err := reporters.Close(); err != nil {
 		fmt.Fprintln(stderr, "Error saving results:", err)
@@ -306,6 +341,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Results saved to", *outFile)
 	}
 
+	// salida
 	if ctx.Err() != nil {
 		return exitInterrupted
 	}

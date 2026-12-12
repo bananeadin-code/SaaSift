@@ -43,6 +43,7 @@ type Result struct {
 	Secrets     []secrets.Match
 	Source      string
 	Details     []string
+	Endpoints   []string
 	retryAfter  string
 	body        []byte
 }

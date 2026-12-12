@@ -74,6 +74,12 @@ To understand what calibration filtered out and why, add `-v`:
 saasift -u https://staging.example.com -v
 ```
 
+When the frontend talks to a separate API, SaaSift suggests scanning it. The `-api` flag tests every endpoint found in the JavaScript against the API's base URL, including its path prefix if it has one:
+
+```bash
+saasift -u https://app.example.com -api https://api.example.com/v1
+```
+
 To review only your own storage buckets, pass them with `-bucket` and an empty wordlist:
 
 ```bash
@@ -126,6 +132,7 @@ Results are written to standard output, while progress, the final summary and er
 | `-fc`, `-fs`, `-fw` | Hide results by status code, size or word count, as comma-separated values. `-fc` defaults to `404` |
 | `-v` | Also show filtered results and the reason they were filtered |
 | `-o` | Save results to a `.json`, `.csv` or `.sarif` file |
+| `-api` | Also scan the API endpoints found in the JavaScript against this base URL |
 | `-fail-on` | Exit with code 2 when a finding has this severity or higher |
 | `-no-color` | Disable colored output. The `NO_COLOR` environment variable is also respected |
 | `-version` | Print the version and exit |

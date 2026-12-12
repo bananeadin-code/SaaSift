@@ -125,6 +125,12 @@ func TestAnalyze(t *testing.T) {
 			t.Errorf("Paths no incluye %q: %v", want, rep.Paths)
 		}
 	}
+	if !slices.Equal(js.Endpoints, []string{"/api/v1/bots", "/api/v1/users/me"}) {
+		t.Errorf("Endpoints del script = %v", js.Endpoints)
+	}
+	if !slices.Equal(rep.APIEndpoints, []string{"/api/v1/bots", "/api/v1/users/me"}) {
+		t.Errorf("APIEndpoints = %v", rep.APIEndpoints)
+	}
 	if slices.Contains(rep.Paths, "logo.png") {
 		t.Errorf("logo.png es un archivo estático: %v", rep.Paths)
 	}

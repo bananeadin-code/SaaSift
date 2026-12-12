@@ -34,6 +34,7 @@ type Report struct {
 	Paths         []string
 	Hosts         []string
 	Analyzed      []string
+	APIEndpoints  []string
 }
 
 func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string) (Report, error) {
@@ -62,6 +63,16 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 		}
 	}
 
+	seenAPI := map[string]bool{}
+	addAPI := func(endpoints []string) {
+		for _, e := range endpoints {
+			if !seenAPI[e] {
+				seenAPI[e] = true
+				rep.APIEndpoints = append(rep.APIEndpoints, e)
+			}
+		}
+	}
+
 	seenHost := map[string]bool{}
 	addHosts := func(hosts []string) {
 		for _, h := range hosts {
@@ -76,6 +87,7 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 	pageResult, endpoints, hosts := inspect(base, page, "", "html")
 	addPaths(endpoints)
 	addHosts(hosts)
+	addAPI(pageResult.Endpoints)
 	if pageResult.Severity > findings.Info || len(pageResult.Details) > 0 {
 		rep.Results = append(rep.Results, pageResult)
 	}
@@ -91,6 +103,7 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 		res, endpoints, hosts := inspect(base, js, relPath(script), "javascript")
 		addPaths(endpoints)
 		addHosts(hosts)
+		addAPI(res.Endpoints)
 
 		if len(res.Secrets) > 0 || len(res.Details) > 0 {
 			rep.Results = append(rep.Results, res)
@@ -123,6 +136,7 @@ func inspect(base *url.URL, doc response, path, source string) (scanner.Result, 
 		}
 	}
 	if len(api) > 0 {
+		res.Endpoints = api
 		res.Details = append(res.Details, "API endpoints: "+joinCapped(api))
 	}
 	for _, m := range res.Secrets {
