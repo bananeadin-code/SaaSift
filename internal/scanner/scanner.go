@@ -170,6 +170,9 @@ func (s *Scanner) fetch(ctx context.Context, fullURL string) (Result, error) {
 
 func (s *Scanner) analyze(r *Result) {
 	r.Severity = findings.PathSeverity(r.Path, r.Status)
+	sev, details := disclosures(r.Status, r.body)
+	r.Severity = max(r.Severity, sev)
+	r.Details = append(r.Details, details...)
 	r.Secrets = secrets.Scan(r.body)
 	for _, m := range r.Secrets {
 		r.Severity = max(r.Severity, m.Severity)

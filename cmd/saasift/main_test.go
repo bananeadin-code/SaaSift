@@ -143,3 +143,25 @@ func TestRun_Version(t *testing.T) {
 		t.Errorf("código %d, salida %q", code, stdout)
 	}
 }
+
+func TestRun_ScriptsAreNotReportedTwice(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<html><script src="/main.js"></script></html>`)
+		case "/main.js":
+			fmt.Fprint(w, `fetch("/api/v1/items")`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	code, stdout, stderr := runSaaSift(t, "main.js\n", "-u", srv.URL, "-w", "-", "-discover=false")
+	if code != exitOK {
+		t.Fatalf("código = %d\n%s", code, stderr)
+	}
+	if n := strings.Count(stdout, "/main.js "); n != 1 {
+		t.Errorf("/main.js aparece %d veces, esperaba 1:\n%s", n, stdout)
+	}
+}

@@ -33,6 +33,7 @@ type Report struct {
 	Results       []scanner.Result
 	Paths         []string
 	Hosts         []string
+	Analyzed      []string
 }
 
 func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string) (Report, error) {
@@ -85,6 +86,7 @@ func Analyze(ctx context.Context, client *http.Client, baseURL, userAgent string
 			continue
 		}
 		rep.Scripts++
+		rep.Analyzed = append(rep.Analyzed, relPath(script))
 
 		res, endpoints, hosts := inspect(base, js, relPath(script), "javascript")
 		addPaths(endpoints)

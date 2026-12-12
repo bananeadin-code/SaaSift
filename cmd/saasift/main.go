@@ -242,6 +242,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stats := output.Stats{Total: len(paths), Start: time.Now()}
 	progress := output.NewProgress(stderr, isTerminal(stderr))
 
+	analyzed := map[string]bool{}
+	for _, p := range jsReport.Analyzed {
+		analyzed[p] = true
+	}
+
 	for _, r := range append(jsReport.Results, cloudResults...) {
 		stats.Found++
 		stats.BySeverity[r.Severity]++
@@ -264,6 +269,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 		case userFilter.Match(r.Status, r.Size, r.Words),
 			r.Filtered != "" && !*verbose:
+			stats.Filtered++
+
+		case userFilter.Match(r.Status, r.Size, r.Words),
+			r.Filtered != "" && !*verbose,
+			analyzed[r.Path]:
 			stats.Filtered++
 
 		default:

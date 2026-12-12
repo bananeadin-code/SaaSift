@@ -13,6 +13,21 @@ SaaSift learns how each target responds when something does not exist and keeps 
 
 The full story of that audit, and of how each finding shaped the tool, is in the [case study](docs/case-study.md).
 
+## Demo
+
+![SaaSift scanning OWASP Juice Shop](docs/demo.gif)
+
+The recording above runs SaaSift against [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/), an intentionally vulnerable application built as an Angular single-page app. Without calibration, the scan reports 120 results, including 10 of high severity, and every one of those is the application shell answering for paths that do not exist. With calibration, discovery and JavaScript analysis enabled, SaaSift reports the publicly browsable `/ftp` directory, the exposed Prometheus metrics, and error pages that disclose stack traces with internal paths, while the frontend analysis extracts API endpoints that answer without authentication.
+
+You can reproduce it with Docker:
+
+```bash
+docker run --rm -d -p 3000:3000 bkimminich/juice-shop
+saasift -u http://localhost:3000
+```
+
+The full story of auditing two production applications is in the [case study](docs/case-study.md).
+
 ## What it does
 
 Before and during a scan, SaaSift calibrates itself against the target. It requests random paths for every shape it encounters, taking into account the directory, the file extension and whether the file is hidden, and records the fingerprint of the "not found" response. Any result that matches that fingerprint is discarded, even when the page contains dynamic content. It also discards responses whose content type does not match what was requested, such as an HTML page returned for a `.zip` file, and it recognizes block pages from AWS CloudFront and WAF, Cloudflare, Akamai, Imperva, Sucuri and ModSecurity so they are labeled instead of being mistaken for protected files.
