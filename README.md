@@ -11,6 +11,8 @@ Traditional directory brute-forcers assume that a server answers `404` when a pa
 
 SaaSift learns how each target responds when something does not exist and keeps only what is real. In a test against a production React application hosted on S3 and CloudFront, a scan that produced around 210 results with a classic approach was reduced to the 4 that actually mattered.
 
+The full story of that audit, and of how each finding shaped the tool, is in the [case study](docs/case-study.md).
+
 ## What it does
 
 Before and during a scan, SaaSift calibrates itself against the target. It requests random paths for every shape it encounters, taking into account the directory, the file extension and whether the file is hidden, and records the fingerprint of the "not found" response. Any result that matches that fingerprint is discarded, even when the page contains dynamic content. It also discards responses whose content type does not match what was requested, such as an HTML page returned for a `.zip` file, and it recognizes block pages from AWS CloudFront and WAF, Cloudflare, Akamai, Imperva, Sucuri and ModSecurity so they are labeled instead of being mistaken for protected files.
