@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -25,6 +26,16 @@ import (
 )
 
 var version = "dev"
+
+func currentVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
+}
 
 const (
 	exitOK          = 0
@@ -88,7 +99,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	if *showVersion {
-		fmt.Fprintln(stdout, "saasift", version)
+		fmt.Fprintln(stdout, "saasift", currentVersion())
 		return exitOK
 	}
 
@@ -202,7 +213,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		case ".json":
 			reporters = append(reporters, output.NewJSON(f, *target))
 		case ".sarif":
-			reporters = append(reporters, output.NewSARIF(f, *target, version))
+			reporters = append(reporters, output.NewSARIF(f, *target, currentVersion()))
 		default:
 			csvRep, err := output.NewCSV(f)
 			if err != nil {

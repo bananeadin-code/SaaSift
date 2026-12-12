@@ -5,3 +5,4 @@ pruebas*.txt
 *.csv
 hallazgos.txt
 *.sarif
+dist/

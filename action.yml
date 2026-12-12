@@ -1,0 +1,105 @@
+name: SaaSift Scan
+description: "Recon for SaaS and modern web apps: exposed paths, source maps, leaked secrets and cloud storage."
+author: bananeadin-code
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  url:
+    description: URL to scan (only targets you are authorized to test).
+    required: true
+  fail-on:
+    description: Fail the job if a finding has this severity or higher (low, medium, high, critical). Empty = never fail.
+    default: high
+  args:
+    description: Extra SaaSift flags, e.g. "-rate 10 -t 5".
+    default: ""
+  version:
+    description: SaaSift release to use, e.g. v0.1.0. "latest" = newest release.
+    default: latest
+  upload-sarif:
+    description: Upload results to GitHub code scanning (needs "security-events write" permission).
+    default: "true"
+
+outputs:
+  exit-code:
+    description: SaaSift exit code (0 clean, 1 error, 2 findings at or above fail-on).
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-file:
+    description: Path of the SARIF file.
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install SaaSift
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
+        ACTION_REPO: ${{ github.action_repository }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS" in
+          Linux) os=linux ;;
+          macOS) os=darwin ;;
+          *) echo "::error::SaaSift action supports Linux and macOS runners"; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64) arch=amd64 ;;
+          ARM64) arch=arm64 ;;
+          *) echo "::error::Unsupported runner architecture: $RUNNER_ARCH"; exit 1 ;;
+        esac
+        repo="${ACTION_REPO:-bananeadin-code/SaaSift}"
+        tag=()
+        if [ "$VERSION" != "latest" ]; then tag=("$VERSION"); fi
+
+        dir="$RUNNER_TEMP/saasift"
+        mkdir -p "$dir"
+        gh release download "${tag[@]}" --repo "$repo" --dir "$dir" --clobber \
+          --pattern "saasift_*_${os}_${arch}.tar.gz" --pattern "checksums.txt"
+
+        # Verificar la descarga contra los checksums publicados en la release.
+        (cd "$dir" && sha256sum --check --ignore-missing checksums.txt)
+
+        tar -xzf "$dir"/saasift_*_"${os}_${arch}".tar.gz -C "$dir" saasift
+        echo "$dir" >> "$GITHUB_PATH"
+        "$dir/saasift" -version
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        TARGET: ${{ inputs.url }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        EXTRA_ARGS: ${{ inputs.args }}
+      run: |
+        set -uo pipefail
+        sarif="$RUNNER_TEMP/saasift.sarif"
+        flags=(-u "$TARGET" -o "$sarif" -no-color)
+        if [ -n "$FAIL_ON" ]; then flags+=(-fail-on "$FAIL_ON"); fi
+        # EXTRA_ARGS se separa en palabras a propósito (son flags del usuario).
+        read -r -a extra <<< "$EXTRA_ARGS"
+
+        code=0
+        saasift "${flags[@]}" "${extra[@]}" || code=$?
+
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "sarif-file=$sarif" >> "$GITHUB_OUTPUT"
+        # No fallamos todavía: primero hay que subir el SARIF.
+        if [ "$code" -eq 1 ]; then exit 1; fi
+
+    - name: Upload SARIF to code scanning
+      if: inputs.upload-sarif == 'true' && steps.scan.outputs.exit-code != '1'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: saasift
+
+    - name: Fail on findings
+      if: steps.scan.outputs.exit-code == '2'
+      shell: bash
+      run: |
+        echo "::error::SaaSift found findings at or above the fail-on threshold. See the Security tab or the job log."
+        exit 2
