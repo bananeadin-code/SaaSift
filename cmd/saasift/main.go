@@ -341,7 +341,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Results saved to", *outFile)
 	}
 
-	// salida
+	// salidas
+
 	if ctx.Err() != nil {
 		return exitInterrupted
 	}
